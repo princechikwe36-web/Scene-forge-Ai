@@ -1,0 +1,148 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SceneForge AI</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#090d15;color:#f4f4f5;font-family:Arial,sans-serif}
+header{padding:20px;background:#111925;border-bottom:1px solid #293548;display:flex;justify-content:space-between;align-items:center}
+.logo{font-size:21px;font-weight:bold;color:#e6b86a}
+nav{display:flex;gap:17px;flex-wrap:wrap}
+nav button{background:none;border:0;color:#aeb9ca;font-size:12px}
+main{padding:25px;max-width:1000px;margin:auto}
+.hero{padding:35px 20px;border-radius:15px;background:linear-gradient(130deg,#26374d,#111925);margin-bottom:25px}
+h1{font-size:38px;margin:12px 0}
+h1 span{color:#e6b86a}
+p{color:#aab5c4;line-height:1.6}
+button.primary{background:#e6b86a;color:#17130e;border:0;padding:13px 18px;border-radius:8px;font-weight:bold}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.card,.panel{background:#121c29;border:1px solid #293548;padding:20px;border-radius:12px;margin-bottom:15px}
+.card h3{margin-top:5px}
+label{display:block;margin:15px 0;color:#d6dce5;font-size:13px}
+textarea,select,input{width:100%;padding:12px;margin-top:8px;background:#090f19;color:white;border:1px solid #34445a;border-radius:8px}
+textarea{min-height:130px}
+.hidden{display:none}
+#result{color:#9cdbb1;font-size:13px;margin-top:15px}
+small{color:#8996a9}
+</style>
+</head>
+<body>
+<header>
+<div class="logo">✦ SceneForge AI</div>
+<nav>
+<button onclick="show('home')">Home</button>
+<button onclick="show('video')">Create video</button>
+<button onclick="show('characters')">Characters</button>
+<button onclick="show('projects')">Projects</button>
+</nav>
+</header>
+<main>
+<section id="home">
+<div class="hero">
+<small>YOUR IDEAS. YOUR WORLD. YOUR FILM.</small>
+<h1>Make stories<br><span>feel cinematic.</span></h1>
+<p>Your personal AI film production studio.</p>
+<button class="primary" onclick="show('video')">＋ Create a video</button>
+</div>
+<h2>Production studio</h2>
+<div class="grid">
+<div class="card" onclick="show('video')">
+<h3>🎬 AI Video Generator</h3>
+<p>Turn your imagination into cinematic scenes.</p>
+</div>
+<div class="card" onclick="show('characters')">
+<h3>♙ Character Studio</h3>
+<p>Create and organize your film characters.</p>
+</div>
+<div class="card" onclick="show('projects')">
+<h3>▤ My Projects</h3>
+<p>Organize your films and stories.</p>
+</div>
+</div>
+</section>
+
+<section id="video" class="hidden">
+<h2>AI Video Generator</h2>
+<p>Describe the scene you want to create.</p>
+<div class="panel">
+<label>Scene description
+<textarea id="prompt" placeholder="A young woman enters a modern conference room. Cinematic lighting, realistic movement..."></textarea>
+</label>
+<div class="grid">
+<label>Duration
+<select id="duration">
+<option value="5">5 seconds</option>
+<option value="10">10 seconds</option>
+</select>
+</label>
+<label>Format
+<select id="ratio">
+<option>16:9</option>
+<option>9:16</option>
+<option>1:1</option>
+</select>
+</label>
+</div>
+<button class="primary" onclick="generate()">Submit video request</button>
+<div id="result"></div>
+</div>
+</section>
+
+<section id="characters" class="hidden">
+<h2>Character Studio</h2>
+<div class="panel">
+<label>Character name<input id="characterName" placeholder="e.g. Olivia"></label>
+<label>Character description<textarea id="characterDescription" placeholder="Describe your character..."></textarea></label>
+<button class="primary" onclick="saveCharacter()">Save character</button>
+<div id="characterList"></div>
+</div>
+</section>
+
+<section id="projects" class="hidden">
+<h2>My Projects</h2>
+<div class="panel">
+<label>Project name<input id="projectName" placeholder="My new film"></label>
+<button class="primary" onclick="saveProject()">Create project</button>
+<div id="projectList"></div>
+</div>
+</section>
+</main>
+<script>
+function show(id){
+document.querySelectorAll('main section').forEach(s=>s.classList.add('hidden'));
+document.getElementById(id).classList.remove('hidden');
+}
+async function generate(){
+const prompt=document.getElementById('prompt').value.trim();
+const result=document.getElementById('result');
+if(prompt.length<5){result.textContent='Please describe your scene first.';return;}
+result.textContent='Submitting request...';
+try{
+const r=await fetch('/api/video-jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,duration:document.getElementById('duration').value,aspectRatio:document.getElementById('ratio').value})});
+const data=await r.json();
+result.textContent=data.note||data.error||data.status;
+}catch(e){result.textContent='Connection error. Please try again.';}
+}
+function saveCharacter(){
+const n=document.getElementById('characterName').value.trim();
+const d=document.getElementById('characterDescription').value.trim();
+if(!n)return alert('Enter a character name.');
+const item=document.createElement('p');item.textContent=n+' — '+d;
+document.getElementById('characterList').appendChild(item);
+document.getElementById('characterName').value='';
+document.getElementById('characterDescription').value='';
+}
+function saveProject(){
+const n=document.getElementById('projectName').value.trim();
+if(!n)return alert('Enter a project name.');
+const item=document.createElement('p');item.textContent='🎬 '+n;
+document.getElementById('projectList').appendChild(item);
+document.getElementById('projectName').value='';
+}
+</script>
+</body>
+  </html>
+  
