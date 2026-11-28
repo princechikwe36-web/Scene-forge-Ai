@@ -4,132 +4,164 @@ const path = require("path");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const VIDEO_PROVIDER = (process.env.VIDEO_PROVIDER || "mock").toLowerCase();
-const AGNES_API_KEY = process.env.AGNES_API_KEY;
-const AGNES_BASE_URL = "https://apihub.agnes-ai.com";
-const AGNES_MODEL = "agnes-video-2.5-flash";
+const FAL_KEY = process.env.FAL_KEY;
+const VIDEO_PROVIDER = (process.env.VIDEO_PROVIDER || "fal").toLowerCase();
+const FAL_MODEL = "fal-ai/vidu/q3/text-to-video";
+const FAL_QUEUE_URL = `https://queue.fal.run/${FAL_MODEL}`;
 
 app.use(express.json({ limit: "10mb" }));
 app.use(express.static(path.join(__dirname, "public")));
+
+function getErrorMessage(data, fallback) {
+  const detail = data?.detail;
+  if (Array.isArray(detail)) {
+    return detail.map(item => item.msg || JSON.stringify(item)).join("; ");
+  }
+  return data?.error?.message || data?.error || detail || data?.message || fallback;
+}
+
+async function falRequest(url, options = {}) {
+  return fetch(url, {
+    ...options,
+    headers: {
+      Authorization: `Key ${FAL_KEY}`,
+      ...(options.headers || {})
+    }
+  });
+}
 
 app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "SceneForge AI",
     videoProvider: VIDEO_PROVIDER,
-    providerConfigured: VIDEO_PROVIDER === "agnes" ? Boolean(AGNES_API_KEY) : VIDEO_PROVIDER === "mock"
+    model: FAL_MODEL,
+    providerConfigured: VIDEO_PROVIDER === "fal" && Boolean(FAL_KEY)
   });
 });
 
-function providerErrorMessage(data, fallback) {
-  return data?.error?.message || data?.message || data?.error || fallback;
-}
-
 app.post("/api/video-jobs", async (req, res) => {
   const { prompt, duration, aspectRatio } = req.body || {};
+
   if (!prompt || typeof prompt !== "string" || prompt.trim().length < 5) {
     return res.status(400).json({ error: "Please enter a more detailed scene prompt." });
   }
-
-  const seconds = Math.max(4, Math.min(12, Number(duration) || 5));
-  const ratio = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"].includes(aspectRatio) ? aspectRatio : "16:9";
-
-  if (VIDEO_PROVIDER === "mock") {
-    return res.status(202).json({
-      id: `demo_${Date.now()}`,
-      status: "demo",
-      provider: "mock",
-      note: "Demo request received. Add an approved provider key in Render to generate real footage."
-    });
+  if (prompt.trim().length > 2000) {
+    return res.status(400).json({ error: "Your scene description must be 2,000 characters or fewer." });
+  }
+  if (VIDEO_PROVIDER !== "fal") {
+    return res.status(503).json({ error: "Fal.ai is not selected. Set VIDEO_PROVIDER= fal in Render." });
+  }
+  if (!FAL_KEY) {
+    return res.status(503).json({ error: "FAL_KEY is missing from Render Environment settings." });
   }
 
-  if (VIDEO_PROVIDER !== "agnes") {
-    return res.status(503).json({ error: "The selected video provider is not supported." });
-  }
-  if (!AGNES_API_KEY) {
-    return res.status(503).json({ error: "Agnes is selected, but AGNES_API_KEY is missing from Render Environment settings." });
-  }
+  const seconds = [5, 10].includes(Number(duration)) ? Number(duration) : 5;
+  const allowedRatios = ["16:9", "9:16", "1:1", "4:3", "3:4"];
+  const ratio = allowedRatios.includes(aspectRatio) ? aspectRatio : "16:9";
 
   try {
-    const upstream = await fetch(`${AGNES_BASE_URL}/v1/videos`, {
+    const upstream = await falRequest(FAL_QUEUE_URL, {
       method: "POST",
-      headers: {
-        "Authorization": `Bearer ${AGNES_API_KEY}`,
-        "Content-Type": "application/json"
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: AGNES_MODEL,
         prompt: prompt.trim(),
-        mode: "text",
-        seconds: String(seconds),
-        size: "720P",
+        duration: seconds,
         aspect_ratio: ratio,
-        n: 1
+        resolution: "540p",
+        audio: true,
+        enable_safety_checker: true
       })
     });
 
     const data = await upstream.json().catch(() => ({}));
     if (!upstream.ok) {
+      console.error("Fal submit failed:", upstream.status, data);
       return res.status(upstream.status === 429 ? 429 : 502).json({
-        error: providerErrorMessage(data, `Video provider returned HTTP ${upstream.status}.`)
+        error: getErrorMessage(data, `Fal.ai returned HTTP ${upstream.status}.`)
       });
     }
 
-    const videoId = data.video_id || data.id;
-    if (!videoId) {
-      return res.status(502).json({ error: "The provider accepted a response but did not return a video ID." });
+    if (!data.request_id) {
+      console.error("Fal response missing request_id:", data);
+      return res.status(502).json({ error: "Fal.ai did not return a request ID." });
     }
 
-    res.status(202).json({
-      id: String(videoId),
-      videoId: String(videoId),
-      status: data.status || "processing",
-      provider: "agnes",
-      model: AGNES_MODEL,
+    return res.status(202).json({
+      id: data.request_id,
+      status: data.status || "IN_QUEUE",
+      provider: "fal",
+      model: FAL_MODEL,
       note: "Your video request was submitted. SceneForge is checking its progress."
     });
   } catch (error) {
-    console.error("Agnes create request failed:", error.message);
-    res.status(502).json({ error: "Could not reach the video provider. Please try again later." });
+    console.error("Fal submit request failed:", error.message);
+    return res.status(502).json({ error: "Could not reach Fal.ai. Please try again later." });
   }
 });
 
-app.get("/api/video-jobs/:videoId", async (req, res) => {
-  if (VIDEO_PROVIDER !== "agnes" || !AGNES_API_KEY) {
-    return res.status(503).json({ error: "Video status checking is not configured." });
+app.get("/api/video-jobs/:requestId", async (req, res) => {
+  if (VIDEO_PROVIDER !== "fal" || !FAL_KEY) {
+    return res.status(503).json({ error: "Fal.ai status checking is not configured." });
   }
 
-  const videoId = String(req.params.videoId || "").trim();
-  if (!videoId || !/^[a-zA-Z0-9_-]{4,200}$/.test(videoId)) {
-    return res.status(400).json({ error: "Invalid video ID." });
+  const requestId = String(req.params.requestId || "").trim();
+  if (!/^[a-fA-F0-9-]{20,80}$/.test(requestId)) {
+    return res.status(400).json({ error: "Invalid video request ID." });
   }
+
+  const base = `${FAL_QUEUE_URL}/requests/${encodeURIComponent(requestId)}`;
 
   try {
-    const url = new URL(`${AGNES_BASE_URL}/agnesapi`);
-    url.searchParams.set("video_id", videoId);
-    url.searchParams.set("model_name", AGNES_MODEL);
+    const statusResponse = await falRequest(`${base}/status`);
+    const statusData = await statusResponse.json().catch(() => ({}));
 
-    const upstream = await fetch(url, {
-      headers: { "Authorization": `Bearer ${AGNES_API_KEY}` }
-    });
-    const data = await upstream.json().catch(() => ({}));
-
-    if (!upstream.ok) {
+    if (!statusResponse.ok) {
       return res.status(502).json({
-        error: providerErrorMessage(data, `Status check failed with HTTP ${upstream.status}.`)
+        error: getErrorMessage(statusData, `Fal.ai status check returned HTTP ${statusResponse.status}.`)
       });
     }
 
-    const status = String(data.status || "processing").toLowerCase();
-    res.json({
-      id: videoId,
-      status,
-      url: data.url || data.video_url || null,
-      error: data.error || null
+    const status = String(statusData.status || "IN_QUEUE").toUpperCase();
+    if (status !== "COMPLETED") {
+      return res.json({
+        id: requestId,
+        status,
+        queuePosition: statusData.queue_position ?? null
+      });
+    }
+
+    if (statusData.error || statusData.error_type) {
+      return res.status(502).json({
+        id: requestId,
+        status: "FAILED",
+        error: statusData.error || statusData.error_type || "Video generation failed."
+      });
+    }
+
+    const resultResponse = await falRequest(base);
+    const resultData = await resultResponse.json().catch(() => ({}));
+
+    if (!resultResponse.ok) {
+      return res.status(502).json({
+        error: getErrorMessage(resultData, `Fal.ai result retrieval returned HTTP ${resultResponse.status}.`)
+      });
+    }
+
+    const videoUrl = resultData?.video?.url;
+    if (!videoUrl) {
+      console.error("Fal completed without a video URL:", resultData);
+      return res.status(502).json({ error: "Fal.ai completed the request but did not return a video URL." });
+    }
+
+    return res.json({
+      id: requestId,
+      status: "COMPLETED",
+      videoUrl
     });
   } catch (error) {
-    console.error("Agnes status request failed:", error.message);
-    res.status(502).json({ error: "Could not check video progress right now." });
+    console.error("Fal status request failed:", error.message);
+    return res.status(502).json({ error: "Could not check video progress right now." });
   }
 });
 
