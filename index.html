@@ -37,6 +37,9 @@ small{color:#8996a9}
 .project-item a{display:inline-block;color:#e6b86a;margin-top:12px}
 .project-date{font-size:11px;color:#8996a9}
 .empty-projects{color:#8996a9;padding:15px 0}
+.attach-button{margin-top:14px}
+.file-input{display:none}
+.video-name{font-size:12px;color:#aab5c4;margin-top:8px;overflow-wrap:anywhere}
 @media(max-width:600px){header{align-items:flex-start;gap:15px;flex-direction:column}nav{gap:12px}main{padding:16px}h1{font-size:32px}}
 </style>
 </head>
@@ -50,6 +53,7 @@ small{color:#8996a9}
 <button onclick="show('projects')">Projects</button>
 </nav>
 </header>
+
 <main>
 <section id="home">
 <div class="hero">
@@ -128,30 +132,26 @@ small{color:#8996a9}
 function show(id){
 document.querySelectorAll('main section').forEach(s=>s.classList.add('hidden'));
 document.getElementById(id).classList.remove('hidden');
-
 if(id==='projects') renderProjects();
 }
 
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const PROJECTS_KEY='sceneforge_projects_v1';
+const VIDEO_DB_NAME='sceneforge_video_storage';
+const VIDEO_STORE='projectVideos';
 
 function getProjects(){
 try{
 const saved=localStorage.getItem(PROJECTS_KEY);
 return saved?JSON.parse(saved):[];
-}catch(e){
-return [];
-}
+}catch(e){return [];}
 }
 
 function saveProjects(projects){
 try{
 localStorage.setItem(PROJECTS_KEY,JSON.stringify(projects));
 return true;
-}catch(e){
-return false;
-}
+}catch(e){return false;}
 }
 
 function addProject(project){
@@ -160,7 +160,67 @@ projects.unshift(project);
 return saveProjects(projects);
 }
 
-function renderProjects(){
+/* Separate browser storage for actual video files */
+function openVideoDB(){
+return new Promise((resolve,reject)=>{
+if(!window.indexedDB){
+reject(new Error('Your browser does not support video storage.'));
+return;
+}
+
+const request=indexedDB.open(VIDEO_DB_NAME,1);
+
+request.onupgradeneeded=()=>{
+const db=request.result;
+if(!db.objectStoreNames.contains(VIDEO_STORE)){
+db.createObjectStore(VIDEO_STORE,{keyPath:'projectId'});
+}
+};
+
+request.onsuccess=()=>resolve(request.result);
+request.onerror=()=>reject(request.error);
+});
+}
+
+async function storeProjectVideo(projectId,file){
+const db=await openVideoDB();
+
+return new Promise((resolve,reject)=>{
+const transaction=db.transaction(VIDEO_STORE,'readwrite');
+transaction.objectStore(VIDEO_STORE).put({
+projectId:projectId,
+blob:file,
+name:file.name,
+type:file.type,
+size:file.size
+});
+
+transaction.oncomplete=()=>{db.close();resolve(true);};
+transaction.onerror=()=>{db.close();reject(transaction.error);};
+transaction.onabort=()=>{db.close();reject(transaction.error);};
+});
+}
+
+async function getProjectVideo(projectId){
+const db=await openVideoDB();
+
+return new Promise((resolve,reject)=>{
+const transaction=db.transaction(VIDEO_STORE,'readonly');
+const request=transaction.objectStore(VIDEO_STORE).get(projectId);
+
+request.onsuccess=()=>{
+db.close();
+resolve(request.result||null);
+};
+
+request.onerror=()=>{
+db.close();
+reject(request.error);
+};
+});
+}
+
+async function renderProjects(){
 const list=document.getElementById('projectList');
 list.replaceChildren();
 
@@ -169,12 +229,12 @@ const projects=getProjects();
 if(!projects.length){
 const empty=document.createElement('p');
 empty.className='empty-projects';
-empty.textContent='No projects yet. Your completed AI videos will appear here automatically.';
+empty.textContent='No projects yet. Create a project to get started.';
 list.appendChild(empty);
 return;
 }
 
-projects.forEach(project=>{
+for(const project of projects){
 const item=document.createElement('div');
 item.className='project-item';
 
@@ -189,14 +249,33 @@ date.textContent=project.createdAt
 :'Saved project';
 item.appendChild(date);
 
-if(project.videoUrl){
+let attachedVideo=null;
+
+try{
+attachedVideo=await getProjectVideo(project.id);
+}catch(e){
+console.error('Could not load attached video:',e);
+}
+
+if(project.videoUrl||attachedVideo){
 const video=document.createElement('video');
 video.controls=true;
 video.playsInline=true;
 video.preload='metadata';
+
+if(attachedVideo){
+video.src=URL.createObjectURL(attachedVideo.blob);
+const name=document.createElement('p');
+name.className='video-name';
+name.textContent='Attached: '+attachedVideo.name;
+item.appendChild(name);
+}else{
 video.src=project.videoUrl;
+}
+
 item.appendChild(video);
 
+if(project.videoUrl){
 const link=document.createElement('a');
 link.href=project.videoUrl;
 link.target='_blank';
@@ -204,9 +283,47 @@ link.rel='noopener';
 link.textContent='Open or download video';
 item.appendChild(link);
 }
+}
+
+const attachButton=document.createElement('button');
+attachButton.className='primary attach-button';
+attachButton.textContent=attachedVideo?'Replace attached video':'＋ Attach video';
+item.appendChild(attachButton);
+
+const fileInput=document.createElement('input');
+fileInput.type='file';
+fileInput.accept='video/*';
+fileInput.className='file-input';
+item.appendChild(fileInput);
+
+attachButton.addEventListener('click',()=>fileInput.click());
+
+fileInput.addEventListener('change',async()=>{
+const file=fileInput.files&&fileInput.files[0];
+if(!file)return;
+
+if(!file.type.startsWith('video/')){
+alert('Please select a video file.');
+fileInput.value='';
+return;
+}
+
+attachButton.disabled=true;
+attachButton.textContent='Saving video...';
+
+try{
+await storeProjectVideo(project.id,file);
+await renderProjects();
+}catch(e){
+console.error(e);
+alert('Could not save this video. Your browser may not have enough storage space.');
+attachButton.disabled=false;
+attachButton.textContent='＋ Attach video';
+}
+});
 
 list.appendChild(item);
-});
+}
 }
 
 async function generate(){
@@ -247,12 +364,10 @@ aspectRatio:document.getElementById('ratio').value
 });
 
 const data=await r.json();
-
-if(!r.ok) throw new Error(data.error||'Could not submit your request.');
+if(!r.ok)throw new Error(data.error||'Could not submit your request.');
 
 const requestId=data.id||data.requestId;
-
-if(!requestId) throw new Error('The server did not return a video request ID.');
+if(!requestId)throw new Error('The server did not return a video request ID.');
 
 result.textContent='Request submitted. Your video is being generated...';
 
@@ -276,7 +391,7 @@ statusData.output?.url||
 statusData.video?.url;
 
 if(!videoUrl){
-result.textContent='Magic Hour completed the video, but the video link was not returned by the server. Check your Magic Hour Projects.';
+result.textContent='The video completed, but no video link was returned by the server. Check your provider Projects.';
 return;
 }
 
@@ -297,9 +412,9 @@ type:'generated-video'
 };
 
 if(addProject(project)){
-result.textContent='Your video is ready and saved in My Projects! Press play to watch it.';
+result.textContent='Your video is ready and saved in My Projects!';
 }else{
-result.textContent='Your video is ready! Press play to watch it. Browser storage could not save the project.';
+result.textContent='Your video is ready! Browser storage could not save the project.';
 }
 
 return;
@@ -314,7 +429,7 @@ result.textContent=status==='IN_QUEUE'
 :'Generating your video. This can take a few minutes...';
 }
 
-result.textContent='Your video is taking longer than expected. Your request may still be processing. Check Magic Hour Projects before submitting another request.';
+result.textContent='Your video is taking longer than expected. Check your provider Projects before submitting another request.';
 
 }catch(e){
 result.textContent=e.message||'Connection error. Please try again.';
@@ -331,15 +446,14 @@ if(!n)return alert('Enter a character name.');
 
 const item=document.createElement('p');
 item.textContent=n+' — '+d;
-
 document.getElementById('characterList').appendChild(item);
+
 document.getElementById('characterName').value='';
 document.getElementById('characterDescription').value='';
 }
 
 function saveProject(){
 const n=document.getElementById('projectName').value.trim();
-
 if(!n)return alert('Enter a project name.');
 
 const project={
