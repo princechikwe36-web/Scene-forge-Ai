@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090d15">
+  <title>SceneForge AI — Your film studio</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#"><span class="brand-mark">SF</span><span>SceneForge <small>AI FILM STUDIO</small></span></a>
+      <button class="new-project" id="newProjectBtn">＋ <span>New project</span></button>
+      <p class="nav-label">WORKSPACE</p>
+      <button class="nav-item active" data-view="studio">◈ <span>Home studio</span></button>
+      <button class="nav-item" data-view="generator">▣ <span>AI video generator</span></button>
+      <button class="nav-item" data-view="characters">♙ <span>Character studio</span></button>
+      <button class="nav-item" data-view="storyboards">▤ <span>Storyboards</span></button>
+      <button class="nav-item" data-view="projects">▣ <span>My projects</span></button>
+      <div class="sidebar-bottom">
+        <div class="mode-card"><span class="status-dot"></span><div><b>Studio mode</b><small>Demo generation enabled</small></div></div>
+        <p class="tiny">SceneForge AI · Starter build</p>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <button class="menu-btn" id="menuBtn" aria-label="Open menu">☰</button>
+        <div class="breadcrumb">Workspace <span>/</span> <b id="currentSection">Home studio</b></div>
+        <div class="top-actions"><span class="plan-pill">CREATOR WORKSPACE</span><div class="avatar">SF</div></div>
+      </header>
+
+      <section class="content">
+        <div class="hero">
+          <div class="hero-copy">
+            <p class="eyebrow">YOUR IDEAS. YOUR WORLD. YOUR FILM.</p>
+            <h1>Make stories<br><em>feel cinematic.</em></h1>
+            <p class="hero-sub">Build scenes, shape characters and bring your next film to life in one creative studio.</p>
+            <button class="primary-btn" id="heroCreateBtn">＋ Create a project</button>
+          </div>
+          <div class="hero-art">
+            <div class="art-glow"></div>
+            <div class="film-frame">
+              <div class="frame-top"><span>SCENE 001</span><span>16:9 · CINEMATIC</span></div>
+              <div class="silhouette"><div class="moon"></div><div class="person"></div><div class="horizon"></div></div>
+              <div class="frame-bottom"><span>PRE-VISUALIZATION</span><span>● READY</span></div>
+            </div>
+            <div class="floating-tag">✦ STORY TO SCREEN</div>
+          </div>
+        </div>
+
+        <div class="section-heading"><div><p class="eyebrow">START CREATING</p><h2>Your production tools</h2></div><span class="muted">Choose where to begin</span></div>
+        <div class="tool-grid">
+          <button class="tool-card" data-view="generator"><span class="tool-icon purple">▣</span><b>AI video generator</b><small>Turn a scene description into a video request.</small><span class="card-link">Open generator ↗</span></button>
+          <button class="tool-card" data-view="characters"><span class="tool-icon gold">♙</span><b>Character studio</b><small>Plan and save characters for your stories.</small><span class="card-link">Build characters ↗</span></button>
+          <button class="tool-card" data-view="storyboards"><span class="tool-icon blue">▤</span><b>Storyboards</b><small>Arrange your film into clear scenes.</small><span class="card-link">Plan scenes ↗</span></button>
+        </div>
+
+        <div class="section-heading projects-heading"><div><p class="eyebrow">YOUR WORKSPACE</p><h2>Recent projects</h2></div><button class="text-btn" data-view="projects">View all →</button></div>
+        <div class="project-list" id="projectList"><div class="empty-state"><span>▧</span><b>Your next film starts here</b><small>Create a project to see it in your workspace.</small></div></div>
+        <p class="footer-note">SceneForge AI is in its starter stage. Video requests currently run in demo mode until a generation engine is connected.</p>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="projectDialog" class="modal">
+    <form method="dialog" id="projectForm">
+      <div class="modal-head"><div><p class="eyebrow">NEW PRODUCTION</p><h2>Create a project</h2></div><button class="close-btn" value="cancel" aria-label="Close">×</button></div>
+      <label>Project title<input id="projectTitle" placeholder="e.g. The Last Promise" maxlength="60" required></label>
+      <label>Film format<select id="projectFormat"><option>Short film</option><option>Series episode</option><option>Music video</option><option>Advertisement</option></select></label>
+      <button class="primary-btn full" id="saveProjectBtn" value="default">Create project</button>
+    </form>
+  </dialog>
+
+  <section class="generator-panel hidden" id="generatorPanel">
+    <div class="panel-head"><div><p class="eyebrow">SCENE GENERATION</p><h2>AI video generator</h2><p class="muted">Describe the shot you want to create.</p></div><button class="back-btn" id="backHome">← Home studio</button></div>
+    <div class="generator-layout">
+      <div class="form-card">
+        <label>Scene description<textarea id="scenePrompt" rows="6" placeholder="A young woman walks into a modern conference room. Warm cinematic lighting, realistic movement, medium camera shot..."></textarea></label>
+        <div class="two-fields"><label>Duration<select id="duration"><option value="5">5 seconds</option><option value="10">10 seconds</option></select></label><label>Aspect ratio<select id="aspect"><option>16:9</option><option>9:16</option><option>1:1</option></select></label></div>
+        <button class="primary-btn full" id="generateBtn">✦ Submit video request</button>
+        <p class="fine-print">Demo mode: this tests the app workflow only. It does not create a real video or consume AI credits.</p>
+        <div id="jobResult" class="job-result hidden"></div>
+      </div>
+      <div class="preview-card"><div class="preview-screen"><div class="preview-symbol">▶</div><b>Scene preview</b><small>Your generated clip will appear here when a video engine is connected.</small></div><div class="preview-meta"><span>OUTPUT PREVIEW</span><span>16:9</span></div></div>
+    </div>
+  </section>
+  <script src="/app.js"></script>
+</body>
+</html>
