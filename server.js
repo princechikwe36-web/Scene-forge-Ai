@@ -1,54 +1,63 @@
 
+
 require("dotenv").config();
 const express = require("express");
 const path = require("path");
+const { randomUUID } = require("crypto");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-const AGNES_KEY = process.env.AGNES_API_KEY;
-const VIDEO_PROVIDER = (process.env.VIDEO_PROVIDER || "agnes").toLowerCase();
-
-const AGNES_MODEL = "agnes-video-2.5-flash";
-const AGNES_BASE = "https://apihub.agnes-ai.com";
+const MAGIC_HOUR_KEY = process.env.MAGIC_HOUR_API_KEY;
+const MAGIC_HOUR_BASE = "https://api.magichour.ai";
+const VIDEO_MODEL = "ltx-2.5";
 
 app.use(express.json({ limit: "10mb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
 function getErrorMessage(data, fallback) {
-  const detail = data?.detail;
-
-  if (Array.isArray(detail)) {
-    return detail.map(item => item.msg || JSON.stringify(item)).join("; ");
-  }
-
-  return data?.error?.message ||
-    data?.error ||
-    detail ||
+  return (
     data?.message ||
-    fallback;
+    data?.error?.message ||
+    data?.error ||
+    data?.detail ||
+    fallback
+  );
 }
 
-async function agnesRequest(url, options = {}) {
+async function readResponse(response) {
+  const text = await response.text();
+
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { message: text || "Empty response from Magic Hour." };
+  }
+}
+
+async function magicHourRequest(url, options = {}) {
   return fetch(url, {
     ...options,
     headers: {
-      Authorization: `Bearer ${AGNES_KEY}`,
+      Authorization: `Bearer ${MAGIC_HOUR_KEY}`,
+      Accept: "application/json",
       ...(options.headers || {})
     }
   });
 }
 
+// Health check
 app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "SceneForge AI",
-    videoProvider: VIDEO_PROVIDER,
-    model: AGNES_MODEL,
-    providerConfigured: VIDEO_PROVIDER === "agnes" && Boolean(AGNES_KEY)
+    videoProvider: "magic_hour",
+    model: VIDEO_MODEL,
+    providerConfigured: Boolean(MAGIC_HOUR_KEY)
   });
 });
 
+// Submit video generation
 app.post("/api/video-jobs", async (req, res) => {
   const { prompt, duration, aspectRatio } = req.body || {};
 
@@ -64,15 +73,9 @@ app.post("/api/video-jobs", async (req, res) => {
     });
   }
 
-  if (VIDEO_PROVIDER !== "agnes") {
+  if (!MAGIC_HOUR_KEY) {
     return res.status(503).json({
-      error: "Agnes is not selected. Set VIDEO_PROVIDER=agnes in Render."
-    });
-  }
-
-  if (!AGNES_KEY) {
-    return res.status(503).json({
-      error: "AGNES_API_KEY is missing from Render Environment settings."
+      error: "MAGIC_HOUR_API_KEY is missing from Render Environment settings."
     });
   }
 
@@ -80,78 +83,85 @@ app.post("/api/video-jobs", async (req, res) => {
     ? Number(duration)
     : 5;
 
-  const allowedRatios = [
-    "16:9", "9:16", "1:1", "4:3", "3:4"
-  ];
+  const allowedRatios = ["16:9", "9:16", "1:1"];
 
   const ratio = allowedRatios.includes(aspectRatio)
     ? aspectRatio
     : "16:9";
 
   try {
-    const upstream = await agnesRequest(
-      `${AGNES_BASE}/v1/videos`,
+    const upstream = await magicHourRequest(
+      `${MAGIC_HOUR_BASE}/v1/text-to-video`,
       {
         method: "POST",
         headers: {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "Idempotency-Key": randomUUID()
         },
         body: JSON.stringify({
-          model: AGNES_MODEL,
-          prompt: prompt.trim(),
-          mode: "text",
-          seconds: String(seconds),
-          size: "720P",
+          end_seconds: seconds,
           aspect_ratio: ratio,
-          n: 1
+          model: VIDEO_MODEL,
+          resolution: "480p",
+          audio: false,
+          name: "SceneForge AI Video",
+          style: {
+            prompt: prompt.trim()
+          }
         })
       }
     );
 
-    const data = await upstream.json().catch(() => ({}));
+    const data = await readResponse(upstream);
 
     if (!upstream.ok) {
-      console.error("Agnes submit failed:", upstream.status, data);
+      console.error(
+        "Magic Hour submit failed:",
+        upstream.status,
+        data
+      );
 
-      return res.status(upstream.status === 429 ? 429 : 502).json({
+      return res.status(upstream.status).json({
         error: getErrorMessage(
           data,
-          `Agnes returned HTTP ${upstream.status}.`
+          `Magic Hour returned HTTP ${upstream.status}.`
         )
       });
     }
 
-    const requestId = data.video_id || data.id || data.task_id;
+    const requestId = data.id;
 
     if (!requestId) {
-      console.error("Agnes missing video ID:", data);
+      console.error("Magic Hour missing project ID:", data);
 
       return res.status(502).json({
-        error: "Agnes did not return a video ID."
+        error: "Magic Hour did not return a video project ID."
       });
     }
 
     return res.status(202).json({
       id: requestId,
-      status: data.status || "queued",
-      provider: "agnes",
-      model: AGNES_MODEL,
-      note: "Your video request was submitted successfully."
+      status: "queued",
+      provider: "magic_hour",
+      model: VIDEO_MODEL,
+      creditsCharged: data.credits_charged ?? null,
+      note: "Your video request was accepted."
     });
 
   } catch (error) {
-    console.error("Agnes submit error:", error.message);
+    console.error("Magic Hour submit error:", error.message);
 
     return res.status(502).json({
-      error: "Could not reach Agnes. Please try again later."
+      error: "Could not connect to Magic Hour. Please try again."
     });
   }
 });
 
+// Check video generation progress
 app.get("/api/video-jobs/:requestId", async (req, res) => {
-  if (VIDEO_PROVIDER !== "agnes" || !AGNES_KEY) {
+  if (!MAGIC_HOUR_KEY) {
     return res.status(503).json({
-      error: "Agnes video checking is not configured."
+      error: "MAGIC_HOUR_API_KEY is missing."
     });
   }
 
@@ -159,56 +169,57 @@ app.get("/api/video-jobs/:requestId", async (req, res) => {
 
   if (!/^[a-zA-Z0-9_-]{1,160}$/.test(requestId)) {
     return res.status(400).json({
-      error: "Invalid video request ID."
+      error: "Invalid video project ID."
     });
   }
 
-  const params = new URLSearchParams({
-    video_id: requestId,
-    model_name: AGNES_MODEL
-  });
-
   try {
-    const statusResponse = await agnesRequest(
-      `${AGNES_BASE}/agnesapi?${params.toString()}`
+    const upstream = await magicHourRequest(
+      `${MAGIC_HOUR_BASE}/v1/video-projects/${encodeURIComponent(requestId)}`
     );
 
-    const statusData = await statusResponse.json().catch(() => ({}));
+    const data = await readResponse(upstream);
 
-    if (!statusResponse.ok) {
-      return res.status(502).json({
+    if (!upstream.ok) {
+      console.error(
+        "Magic Hour status failed:",
+        upstream.status,
+        data
+      );
+
+      return res.status(upstream.status).json({
         error: getErrorMessage(
-          statusData,
-          `Agnes status check returned HTTP ${statusResponse.status}.`
+          data,
+          `Magic Hour status check returned HTTP ${upstream.status}.`
         )
       });
     }
 
-    const status = String(statusData.status || "queued").toLowerCase();
+    const status = String(data.status || "queued").toLowerCase();
 
-    if (status === "failed") {
+    if (status === "error" || status === "canceled") {
       return res.json({
         id: requestId,
         status: "FAILED",
-        error: statusData.error || "Video generation failed."
+        error: getErrorMessage(
+          data.error,
+          "Video generation failed."
+        )
       });
     }
 
-    if (status !== "completed") {
+    if (status !== "complete") {
       return res.json({
         id: requestId,
-        status: status.toUpperCase(),
-        progress: statusData.progress ?? null
+        status: status.toUpperCase()
       });
     }
 
-    const videoUrl = statusData.url || statusData.video_url;
+    const videoUrl = data.downloads?.[0]?.url;
 
     if (!videoUrl) {
-      console.error("Agnes completed without video URL:", statusData);
-
       return res.status(502).json({
-        error: "Agnes completed but did not return a video URL."
+        error: "Video completed but no download URL was returned."
       });
     }
 
@@ -219,7 +230,7 @@ app.get("/api/video-jobs/:requestId", async (req, res) => {
     });
 
   } catch (error) {
-    console.error("Agnes status error:", error.message);
+    console.error("Magic Hour status error:", error.message);
 
     return res.status(502).json({
       error: "Could not check video progress right now."
@@ -227,11 +238,16 @@ app.get("/api/video-jobs/:requestId", async (req, res) => {
   }
 });
 
+// Serve SceneForge home page
 app.get("*", (_req, res) => {
-  res.sendFile(path.join(__dirname, "public", "index.html"));
+  res.sendFile(
+    path.join(__dirname, "public", "index.html")
+  );
 });
 
 app.listen(PORT, () => {
   console.log(`SceneForge AI running on port ${PORT}`);
+  console.log("Video provider: Magic Hour");
+  console.log(`API key configured: ${Boolean(MAGIC_HOUR_KEY)}`);
 });
-      
+            
